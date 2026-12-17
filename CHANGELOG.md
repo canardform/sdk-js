@@ -6,6 +6,23 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+### Added
+
+- `title` in `PublicForm`: the title meant for visitors, in the form's language (missing from older servers).
+- `showTitle` option (`mountForm`, React and Vue components, off by default): the form's title as its first
+  element, naming the form (`aria-labelledby`), with the `cf-title` class (`classes.title`); `titleTag` sets
+  its level (`'h2'` by default).
+- `id` in the props of `renderField` (React) and of the `#field` slot (Vue): the field's id in its form, for
+  your `${id}-error` message. `idPrefix` returned by the hooks, and an `idPrefix` argument for `FieldInput`,
+  `fieldInput`, `fieldControl` and `renderField`.
+
+### Fixed
+
+- Several forms on one page (`mountForm`, React, Vue, in any number) no longer share ids: the first one keeps
+  `cf-…`, the next ones use `cf-2-…`, `cf-3-…` for their fields, messages, steps, title and bot check. A page
+  with a single form keeps exactly the same ids. This holds even when the SDK is loaded twice by mistake (CDN
+  and bundle, two versions).
+
 ## [1.0.0] - 2026-11-20
 
 First stable release: the API now follows [Semantic Versioning](https://semver.org/), a breaking change

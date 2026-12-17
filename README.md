@@ -43,6 +43,8 @@ await mountForm('#contact', 'ID', {
 });
 ```
 
+To show the form's title above its fields, add `showTitle: true` (an `<h2 class="cf-title">`, or `titleTag: 'h3'`); it is off by default, since your page usually has its own heading.
+
 The form id and generated examples are in the **Integrations** tab of your form. No API key is needed to send answers.
 
 React and Vue:

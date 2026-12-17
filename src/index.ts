@@ -1,5 +1,6 @@
 import { matches } from './conditions.js';
 import type { Answers, ConditionGroup } from './conditions.js';
+import { claimIdPrefix } from './ids.js';
 
 export { matches } from './conditions.js';
 export type { Answers, ConditionGroup } from './conditions.js';
@@ -325,6 +326,8 @@ export type PublicForm = {
     id: string;
     locale: string;
     open: boolean;
+    /** Title meant for visitors, in the form's language. */
+    title?: string;
     /** hCaptcha anti-robot check required: site key and widget script. */
     hcaptcha?: { sitekey: string; script: string } | null;
     submit_label?: string;
@@ -537,10 +540,15 @@ export type MountOptions = SubmitOptions & {
         element: HTMLElement,
         // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- a callback may return nothing
     ) => HTMLElement | void;
-    /** CSS classes set on each element (defaults: cf-form, cf-field, cf-error, cf-success, cf-closed). */
+    /** Shows the form's title (`definition.title`) as its first element and names the form with it. */
+    showTitle?: boolean;
+    /** Heading level of the title, to fit the page's heading order (default h2). */
+    titleTag?: 'h1' | 'h2' | 'h3';
+    /** CSS classes set on each element (defaults: cf-form, cf-title, cf-field, cf-error, cf-success, cf-closed). */
     classes?: Partial<
         Record<
             | 'form'
+            | 'title'
             | 'field'
             | 'error'
             | 'success'
@@ -577,6 +585,7 @@ export type MountedForm = {
 /** Default CSS classes (mountForm and the React / Vue components). */
 export const CLASSES = {
     form: 'cf-form',
+    title: 'cf-title',
     field: 'cf-field',
     error: 'cf-error',
     success: 'cf-success',
@@ -623,7 +632,7 @@ export function fieldHint(
  * A field's control described without DOM or framework (tag, attributes, choices): the shared basis for
  * rendering in mountForm and the React and Vue components. With `error`, the control is marked invalid
  * and described by its message (id `cf-<key>-error`), as well as by its help (`cf-<key>-help`) and, for a
- * file, its constraints (`cf-<key>-hint`).
+ * file, its constraints (`cf-<key>-hint`). `idPrefix` replaces `cf-` in these ids (`cf-2-` in a second form on the page).
  */
 export type FieldControl = {
     tag: 'input' | 'textarea' | 'select' | 'choices';
@@ -640,8 +649,9 @@ export type FieldControl = {
 export function fieldControl(
     field: PublicField,
     error?: string | null,
+    idPrefix = 'cf-',
 ): FieldControl {
-    const id = `cf-${field.key}`;
+    const id = `${idPrefix}${field.key}`;
     const describedBy = [
         field.help && `${id}-help`,
         fieldHint(field) && `${id}-hint`,
@@ -746,14 +756,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 /**
  * A field as unstyled HTML: label (with `*` when required), control, help text and file constraints.
- * Exported to compose your own rendering; `locale` is the form's language (texts of the constraints).
+ * Exported to compose your own rendering; `locale` is the form's language (texts of the constraints),
+ * `idPrefix` replaces `cf-` in the ids (`cf-2-` in a second form on the page).
  */
 export function renderField(
     field: PublicField,
     locale?: string | null,
+    idPrefix = 'cf-',
 ): HTMLElement {
-    const id = `cf-${field.key}`;
-    const control = fieldControl(field);
+    const id = `${idPrefix}${field.key}`;
+    const control = fieldControl(field, null, idPrefix);
     const input = el(
         control.tag === 'choices' ? 'div' : control.tag,
         control.attrs,
@@ -858,7 +870,6 @@ export async function mountForm(
     const element = document.createElement('form');
     element.className = classes.form;
     element.lang = definition.locale;
-    const destroy = () => root.replaceChildren();
 
     if (!definition.open) {
         const closed = text(
@@ -868,7 +879,23 @@ export async function mountForm(
         );
         closed.lang = definition.locale;
         root.replaceChildren(closed);
-        return { definition, element, destroy };
+        return { definition, element, destroy: () => root.replaceChildren() };
+    }
+
+    // Ids of this form (cf-…, cf-2-… for a second form on the page), free again once it leaves the page.
+    // shortcut: a form built in an element not yet in the page counts as gone, attach `target` first.
+    const prefix = claimIdPrefix(() => element.isConnected);
+    const destroy = () => root.replaceChildren();
+    if (options.showTitle && definition.title) {
+        // Not cf-title: that is the id of a field keyed "title"
+        element.append(
+            el(
+                options.titleTag ?? 'h2',
+                { id: `${prefix}form-title`, class: classes.title },
+                definition.title,
+            ),
+        );
+        element.setAttribute('aria-labelledby', `${prefix}form-title`);
     }
 
     // Summary of the errors refused by the server, focused after a failed submission
@@ -893,7 +920,7 @@ export async function mountForm(
         if (multiStep) {
             const heading = el('h2', {
                 class: 'cf-step-title',
-                id: `cf-step-${step.key}`,
+                id: `${prefix}step-${step.key}`,
                 tabindex: '-1',
             });
             heading.append(text('span', 'cf-progress', ''));
@@ -904,7 +931,7 @@ export async function mountForm(
             section.append(heading);
         }
         for (const field of step.fields) {
-            const fallback = renderField(field, definition.locale);
+            const fallback = renderField(field, definition.locale, prefix);
             // Several classes allowed ("grid gap-2"), like the other `classes` options
             fallback.classList.add(
                 ...classes.field.split(/\s+/).filter(Boolean),
@@ -985,7 +1012,7 @@ export async function mountForm(
     };
 
     const captchaError = text('p', classes.error, ui.captcha);
-    captchaError.id = 'cf-captcha-error';
+    captchaError.id = `${prefix}captcha-error`;
     captchaError.setAttribute('role', 'alert');
     captchaError.hidden = true;
     const captchaSlot = el('div', { class: 'cf-captcha' });
@@ -1053,7 +1080,7 @@ export async function mountForm(
                 element.querySelector(`[data-key="${field.key}"]`),
         );
         for (const field of shown) {
-            const id = `cf-${field.key}`;
+            const id = `${prefix}${field.key}`;
             element.querySelector(`[data-key="${field.key}"]`)?.append(
                 el(
                     'p',
@@ -1076,7 +1103,7 @@ export async function mountForm(
             for (const field of shown) {
                 const link = el(
                     'a',
-                    { href: `#cf-${field.key}` },
+                    { href: `#${prefix}${field.key}` },
                     ui.errorItem(field.label, byField[field.key]),
                 );
                 link.addEventListener('click', (event) => {

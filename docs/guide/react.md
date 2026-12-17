@@ -18,24 +18,25 @@ import { CanardForm } from '@canardform/sdk/react';
 
 Like [`mountForm`](./sdk), but as a native component: fields, labels, languages, display conditions, bot protection, per-field errors and the thank-you message come from the published form. Server-side rendering included (Next.js): pass `definition` read with `getForm` to show the fields from the first render. See [Server-side rendering](./ssr).
 
-| Prop                                           | Description                                                                                                  |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
-| `formId`                                       | The form id                                                                                                  |
-| `classes`                                      | `form`, `field`, `error`, `success`, `closed`, `unavailable`, `submit`                                       |
-| `renderField`                                  | `({ field, error, children }) => ReactNode`, see below                                                       |
-| `onSubmitted`                                  | `(submissionId) => void`; without it, the thank-you message is shown                                         |
-| `loading`                                      | Shown while the fields load                                                                                  |
-| `messages`                                     | `submit`, `success`, `closed`, `unavailable`, `next`, `previous`; see [Built-in texts](./sdk#built-in-texts) |
-| `errorMessages`                                | Your sentence for a refusal, by [error code](./errors): `{ quota_exceeded: '…' }`                            |
-| `definition`                                   | The form read on the server with `getForm`                                                                   |
-| `lang`, `publicUrl`, `idempotencyKey`, `fetch` | Same as [`submitForm`](./sdk#submitform)                                                                     |
+| Prop                                           | Description                                                                                                        |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `formId`                                       | The form id                                                                                                        |
+| `classes`                                      | `form`, `title`, `field`, `error`, `success`, `closed`, `unavailable`, `submit`                                    |
+| `showTitle`, `titleTag`                        | The form's title as its first element, naming it (off by default; `'h2'` by default), see [Options](./sdk#options) |
+| `renderField`                                  | `({ field, error, children, id }) => ReactNode`, see below                                                         |
+| `onSubmitted`                                  | `(submissionId) => void`; without it, the thank-you message is shown                                               |
+| `loading`                                      | Shown while the fields load                                                                                        |
+| `messages`                                     | `submit`, `success`, `closed`, `unavailable`, `next`, `previous`; see [Built-in texts](./sdk#built-in-texts)       |
+| `errorMessages`                                | Your sentence for a refusal, by [error code](./errors): `{ quota_exceeded: '…' }`                                  |
+| `definition`                                   | The form read on the server with `getForm`                                                                         |
+| `lang`, `publicUrl`, `idempotencyKey`, `fetch` | Same as [`submitForm`](./sdk#submitform)                                                                           |
 
 ### Taking control of the HTML
 
 Three levels:
 
-1. **Classes**: `classes` (`form`, `field`, `error`, `success`, `closed`, `unavailable`, `submit`), without touching the markup.
-2. **One field**: `renderField={({ field, error, children }) => …}`. Return `children` to keep the default rendering; `<FieldInput field={field} error={error} />` gives the control alone (marked invalid and pointing to `cf-<key>-error` when there is an error: give that id to your message). The `loading` prop sets what shows while loading.
+1. **Classes**: `classes` (`form`, `title`, `field`, `error`, `success`, `closed`, `unavailable`, `submit`), without touching the markup.
+2. **One field**: `renderField={({ field, error, children }) => …}`. Return `children` to keep the default rendering; `<FieldInput field={field} error={error} />` gives the control alone (marked invalid and pointing to `` `${id}-error` `` when there is an error: give that id to your message; `id` is `cf-<key>`, or `cf-2-<key>` in a second form on the page). The `loading` prop sets what shows while loading.
 3. **All the HTML**: the `useCanardForm` hook below, with your own fields.
 
 ## Your fields, the SDK does the rest
@@ -77,6 +78,7 @@ The hook returns:
 | `captchaRef`                                                  | Ref for an empty element of the form, see [Bot protection](./anti-robot)    |
 | `captchaError`                                                | Message when the bot check was not done, to show next to it                 |
 | `steps`, `step`, `isStep(key)`, `next(element)`, `previous()` | See [Steps and conditions](./steps-and-conditions)                          |
+| `idPrefix`                                                    | `cf-`, or `cf-2-`… with several forms on the page: `<FieldInput idPrefix>`  |
 | `showField(key)`                                              | Shows the step of this field (link of an error summary)                     |
 
 No rendering is imposed. With server-side rendering, nothing is read before mount; pass `definition` (read with `getForm` on the server) to know the conditions from the first render.

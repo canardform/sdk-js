@@ -12,6 +12,7 @@ import {
 import type { PropType, VNode } from 'vue';
 import { createFormController } from './controller.js';
 import type { ControllerOptions } from './controller.js';
+import { claimIdPrefix, releaseIdPrefix } from './ids.js';
 import { CLASSES, defaultMessages, fieldControl, fieldHint } from './index.js';
 import type { PublicField } from './index.js';
 
@@ -27,6 +28,13 @@ export function useCanardForm(formId: string, options: ControllerOptions = {}) {
         controller.subscribe(() => (state.value = controller.getState())),
     );
     onMounted(() => void controller.load().catch(() => undefined));
+    // cf- on the server and at hydration, then cf-2-, cf-3-… once mounted if other forms are on the page
+    const idPrefix = ref('cf-');
+    let claimed: string | undefined;
+    onMounted(() => (idPrefix.value = claimed = claimIdPrefix()));
+    onScopeDispose(() => {
+        if (claimed) releaseIdPrefix(claimed);
+    });
 
     return {
         definition: computed(() => state.value.definition),
@@ -36,6 +44,8 @@ export function useCanardForm(formId: string, options: ControllerOptions = {}) {
         captchaError: computed(() => state.value.captchaError),
         unavailable: computed(() => state.value.unavailable),
         submissionId: computed(() => state.value.submissionId),
+        /** Replaces `cf-` in the ids of this form, unique on the page: give it to fieldInput. */
+        idPrefix: computed(() => idPrefix.value),
         // Steps: form.steps, form.step; next(element of the step) checks its fields before moving on
         steps: computed(() => state.value.steps),
         step: computed(() => state.value.step),
@@ -56,10 +66,15 @@ export function useCanardForm(formId: string, options: ControllerOptions = {}) {
 
 /**
  * A field's control (input, textarea, select, choices), without label: reusable in a slot. With `error`, it
- * is marked invalid and described by `cf-<key>-error` (give that id to your message).
+ * is marked invalid and described by `cf-<key>-error` (give that id to your message). With your own HTML
+ * and several forms on the page, pass `form.idPrefix.value` as `idPrefix`.
  */
-export function fieldInput(field: PublicField, error?: string | null): VNode {
-    const control = fieldControl(field, error);
+export function fieldInput(
+    field: PublicField,
+    error?: string | null,
+    idPrefix = 'cf-',
+): VNode {
+    const control = fieldControl(field, error, idPrefix);
 
     if (control.tag === 'select') {
         return h('select', control.attrs, [
@@ -97,7 +112,7 @@ export function fieldInput(field: PublicField, error?: string | null): VNode {
 
 /**
  * The published form, built automatically: fields, display conditions, anti-robot check, errors and
- * thank-you message. Slots to take over: `field` (one field: { field, error, input }), `success`,
+ * thank-you message. Slots to take over: `field` (one field: { field, error, input, id }), `success`,
  * `closed`, `loading`. To write all the HTML yourself, see useCanardForm.
  */
 export const CanardForm = defineComponent({
@@ -114,6 +129,13 @@ export const CanardForm = defineComponent({
         classes: {
             type: Object as PropType<Partial<typeof CLASSES>>,
             default: () => ({}),
+        },
+        /** Shows the form's title (`definition.title`) as its first element and names the form with it. */
+        showTitle: Boolean,
+        /** Heading level of the title, to fit the page's heading order (default h2). */
+        titleTag: {
+            type: String as PropType<'h1' | 'h2' | 'h3'>,
+            default: 'h2',
         },
         messages: {
             type: Object as PropType<
@@ -160,6 +182,7 @@ export const CanardForm = defineComponent({
         return () => {
             const definition = form.definition.value;
             const ui = defaultMessages(definition?.locale ?? props.lang);
+            const ids = form.idPrefix.value;
 
             if (!definition) {
                 return form.unavailable.value
@@ -206,15 +229,15 @@ export const CanardForm = defineComponent({
 
             const render = (field: PublicField) => {
                 const error = form.errors.value[field.key];
-                const input = () => fieldInput(field, error);
-                const id = `cf-${field.key}`;
+                const id = `${ids}${field.key}`;
+                const input = () => fieldInput(field, error, ids);
                 // A group of choices is named by aria-labelledby: a <label for> would point to no control
                 const group =
                     field.type === 'radio' || field.type === 'checkboxes';
                 const hint = fieldHint(field, definition.locale);
 
                 // A slot that renders nothing for this field (Vue then returns a comment) keeps the default rendering
-                const custom = slots.field?.({ field, error, input });
+                const custom = slots.field?.({ field, error, input, id });
 
                 return (
                     (custom?.some((node) => node.type !== Comment)
@@ -289,7 +312,7 @@ export const CanardForm = defineComponent({
                         'data-step': step.key,
                         hidden: index !== form.step.value,
                         'aria-labelledby': multiStep
-                            ? `cf-step-${step.key}`
+                            ? `${ids}step-${step.key}`
                             : undefined,
                         ref: index === form.step.value ? current : undefined,
                     },
@@ -299,7 +322,7 @@ export const CanardForm = defineComponent({
                             ? h(
                                   'h2',
                                   {
-                                      id: `cf-step-${step.key}`,
+                                      id: `${ids}step-${step.key}`,
                                       class: 'cf-step-title',
                                       tabindex: -1,
                                   },
@@ -329,6 +352,7 @@ export const CanardForm = defineComponent({
                 ),
             );
             const errors = form.errors.value;
+            const title = props.showTitle ? definition.title : undefined;
             const invalid = steps
                 .flatMap((step) => step.fields)
                 .filter(
@@ -341,6 +365,7 @@ export const CanardForm = defineComponent({
                     ref: root,
                     class: css.value.form,
                     lang: definition.locale,
+                    'aria-labelledby': title ? `${ids}form-title` : undefined,
                     onInput: form.handleChange,
                     onChange: form.handleChange,
                     onSubmit: async (event: Event) => {
@@ -364,6 +389,16 @@ export const CanardForm = defineComponent({
                     },
                 },
                 [
+                    title
+                        ? h(
+                              props.titleTag,
+                              {
+                                  id: `${ids}form-title`,
+                                  class: css.value.title,
+                              },
+                              title,
+                          )
+                        : null,
                     invalid.length > 1
                         ? h(
                               'div',
@@ -377,7 +412,7 @@ export const CanardForm = defineComponent({
                                               h(
                                                   'a',
                                                   {
-                                                      href: `#cf-${field.key}`,
+                                                      href: `#${ids}${field.key}`,
                                                       onClick: (
                                                           event: Event,
                                                       ) => {
@@ -409,7 +444,7 @@ export const CanardForm = defineComponent({
                         ? h(
                               'p',
                               {
-                                  id: 'cf-captcha-error',
+                                  id: `${ids}captcha-error`,
                                   class: css.value.error,
                                   role: 'alert',
                               },
@@ -422,7 +457,7 @@ export const CanardForm = defineComponent({
                               class: 'cf-captcha',
                               hidden: !last,
                               'aria-describedby': form.captchaError.value
-                                  ? 'cf-captcha-error'
+                                  ? `${ids}captcha-error`
                                   : undefined,
                           })
                         : null,

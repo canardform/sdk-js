@@ -1,5 +1,7 @@
 import {
+    createContext,
     createElement as h,
+    useContext,
     useEffect,
     useState,
     useSyncExternalStore,
@@ -7,6 +9,7 @@ import {
 import type { ReactNode } from 'react';
 import { createFormController } from './controller.js';
 import type { ControllerOptions } from './controller.js';
+import { claimIdPrefix, releaseIdPrefix } from './ids.js';
 import { CLASSES, defaultMessages, fieldControl, fieldHint } from './index.js';
 import type { PublicField } from './index.js';
 
@@ -23,12 +26,23 @@ export function useCanardForm(formId: string, options: ControllerOptions = {}) {
         controller.getState,
     );
 
+    // cf- on the server and at hydration, then cf-2-, cf-3-… once mounted if other forms are on the page
+    const [idPrefix, setIdPrefix] = useState('cf-');
+
     useEffect(() => {
         void controller.load().catch(() => undefined);
     }, [controller]);
+    useEffect(() => {
+        const prefix = claimIdPrefix();
+        // eslint-disable-next-line react-hooks/set-state-in-effect -- the page is only known once mounted
+        setIdPrefix(prefix);
+        return () => releaseIdPrefix(prefix);
+    }, []);
 
     return {
         ...state,
+        /** Replaces `cf-` in the ids of this form, unique on the page: give it to <FieldInput idPrefix>. */
+        idPrefix,
         // Anti-robot check to place inside the form: <div ref={form.captchaRef} />
         captchaRef: controller.captchaRef,
         isVisible: (key: string) => state.visible?.has(key) ?? true,
@@ -48,18 +62,25 @@ export function useCanardForm(formId: string, options: ControllerOptions = {}) {
     };
 }
 
+// Id prefix of the CanardForm around, for the FieldInput of a renderField
+const IdPrefix = createContext('cf-');
+
 /**
  * A field's control (input, textarea, select, choices), without label: reusable in custom rendering. With
- * `error`, it is marked invalid and described by `cf-<key>-error` (give that id to your message).
+ * `error`, it is marked invalid and described by `cf-<key>-error` (give that id to your message). Inside
+ * <CanardForm> it takes the form's id prefix; with your own HTML, pass `idPrefix={form.idPrefix}`.
  */
 export function FieldInput({
     field,
     error,
+    idPrefix,
 }: {
     field: PublicField;
     error?: string | null;
+    idPrefix?: string;
 }): ReactNode {
-    const control = fieldControl(field, error);
+    const inherited = useContext(IdPrefix);
+    const control = fieldControl(field, error, idPrefix ?? inherited);
     // React spells it autoComplete (lowercase works but warns in every visitor's console in development)
     const { value, autocomplete: autoComplete, ...rest } = control.attrs;
     const attrs: typeof rest = { ...rest, autoComplete };
@@ -107,8 +128,12 @@ export function FieldInput({
 
 export type CanardFormProps = ControllerOptions & {
     formId: string;
-    /** Your CSS classes (defaults: cf-form, cf-field, cf-error, cf-success, cf-closed, cf-submit). */
+    /** Your CSS classes (defaults: cf-form, cf-title, cf-field, cf-error, cf-success, cf-closed, cf-submit). */
     classes?: Partial<typeof CLASSES>;
+    /** Shows the form's title (`definition.title`) as its first element and names the form with it. */
+    showTitle?: boolean;
+    /** Heading level of the title, to fit the page's heading order (default h2). */
+    titleTag?: 'h1' | 'h2' | 'h3';
     /**
      * Replaces a field's rendering: receives the field, its error and the default rendering; returning
      * `undefined` keeps the default rendering. <FieldInput field={field} /> gives the control alone.
@@ -117,6 +142,8 @@ export type CanardFormProps = ControllerOptions & {
         field: PublicField;
         error?: string;
         children: ReactNode;
+        /** The field's id (`cf-<key>`, `cf-2-<key>` in a second form): `${id}-error` for your message. */
+        id: string;
     }) => ReactNode;
     /** After a successful submission (otherwise the form's thank-you message is shown). */
     onSubmitted?: (submissionId: string) => void;
@@ -142,6 +169,8 @@ export type CanardFormProps = ControllerOptions & {
 export function CanardForm({
     formId,
     classes,
+    showTitle = false,
+    titleTag = 'h2',
     renderField,
     onSubmitted,
     loading = null,
@@ -150,8 +179,10 @@ export function CanardForm({
 }: CanardFormProps): ReactNode {
     const form = useCanardForm(formId, options);
     const css = { ...CLASSES, ...classes };
+    const ids = form.idPrefix;
     const definition = form.definition;
     const ui = defaultMessages(definition?.locale ?? options.lang);
+    const title = showTitle ? definition?.title : undefined;
     const [element, setElement] = useState<HTMLFormElement | null>(null);
     const [success, setSuccess] = useState<HTMLElement | null>(null);
     // Element to focus once rendered: the title of the new step, or a field reached from the error summary
@@ -201,7 +232,7 @@ export function CanardForm({
 
     const field = (item: PublicField) => {
         const error = form.errors[item.key];
-        const id = `cf-${item.key}`;
+        const id = `${ids}${item.key}`;
         // A group of choices is named by aria-labelledby: a <label for> would point to no control
         const group = item.type === 'radio' || item.type === 'checkboxes';
         const hint = fieldHint(item, definition.locale);
@@ -231,7 +262,7 @@ export function CanardForm({
                 : null,
         );
 
-        return renderField?.({ field: item, error, children }) ?? children;
+        return renderField?.({ field: item, error, children, id }) ?? children;
     };
     // All steps stay in the form (their answers are sent on submission), only one is visible
     const multiStep = form.steps.length > 1;
@@ -246,7 +277,7 @@ export function CanardForm({
                 'data-step': step.key,
                 hidden: index !== form.step,
                 'aria-labelledby': multiStep
-                    ? `cf-step-${step.key}`
+                    ? `${ids}step-${step.key}`
                     : undefined,
             },
             // Named by its title, with "Step x of y", focused when moving between steps
@@ -254,7 +285,7 @@ export function CanardForm({
                 ? h(
                       'h2',
                       {
-                          id: `cf-step-${step.key}`,
+                          id: `${ids}step-${step.key}`,
                           className: 'cf-step-title',
                           tabIndex: -1,
                       },
@@ -281,12 +312,13 @@ export function CanardForm({
         if (form.next(from)) setFocus({ selector: stepTitle });
     };
 
-    return h(
+    const body = h(
         'form',
         {
             ref: setElement,
             className: css.form,
             lang: definition.locale,
+            'aria-labelledby': title ? `${ids}form-title` : undefined,
             onChange: form.handleChange,
             onSubmit: async (event: {
                 preventDefault(): void;
@@ -302,6 +334,13 @@ export function CanardForm({
                 if (id) onSubmitted?.(id);
             },
         },
+        title
+            ? h(
+                  titleTag,
+                  { id: `${ids}form-title`, className: css.title },
+                  title,
+              )
+            : null,
         invalid.length > 1
             ? h(
                   'div',
@@ -317,7 +356,7 @@ export function CanardForm({
                               h(
                                   'a',
                                   {
-                                      href: `#cf-${item.key}`,
+                                      href: `#${ids}${item.key}`,
                                       onClick: (event: {
                                           preventDefault(): void;
                                       }) => {
@@ -346,7 +385,7 @@ export function CanardForm({
             ? h(
                   'p',
                   {
-                      id: 'cf-captcha-error',
+                      id: `${ids}captcha-error`,
                       className: css.error,
                       role: 'alert',
                   },
@@ -359,7 +398,7 @@ export function CanardForm({
                   className: 'cf-captcha',
                   hidden: !last,
                   'aria-describedby': form.captchaError
-                      ? 'cf-captcha-error'
+                      ? `${ids}captcha-error`
                       : undefined,
               })
             : null,
@@ -401,4 +440,6 @@ export function CanardForm({
                   messages?.next ?? ui.next,
               ),
     );
+    // The FieldInput of a renderField take this form's ids
+    return h(IdPrefix.Provider, { value: ids }, body);
 }

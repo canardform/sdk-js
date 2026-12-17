@@ -140,6 +140,198 @@ describe('mountForm', () => {
     });
 });
 
+describe('form title', () => {
+    const mount = (body: object, options: Parameters<typeof mountForm>[2]) => {
+        document.body.innerHTML = '<div id="slot"></div>';
+        const fetch = vi.fn<typeof globalThis.fetch>().mockReturnValue(
+            reply(200, {
+                id: 'f1',
+                locale: 'en',
+                open: true,
+                fields: [],
+                ...body,
+            }),
+        );
+        return mountForm('#slot', 'f1', { fetch, ...options });
+    };
+
+    it('is not rendered by default', async () => {
+        await mount({ title: 'Order form' }, {});
+        expect(document.querySelector('h1, h2, h3')).toBeNull();
+        expect(
+            document.querySelector('form')!.hasAttribute('aria-labelledby'),
+        ).toBe(false);
+    });
+
+    it('names the form when showTitle is set', async () => {
+        await mount({ title: 'Order form' }, { showTitle: true });
+        const form = document.querySelector('form')!;
+        const title = form.firstElementChild!;
+        expect(title.tagName).toBe('H2');
+        expect(title.textContent).toBe('Order form');
+        expect(title.className).toBe('cf-title');
+        expect(form.getAttribute('aria-labelledby')).toBe(title.id);
+    });
+
+    it('takes the heading level and class of the options', async () => {
+        await mount(
+            { title: '<b>Order</b>' },
+            { showTitle: true, titleTag: 'h3', classes: { title: 'my-title' } },
+        );
+        const title = document.querySelector('form > h3')!;
+        expect(title.className).toBe('my-title');
+        expect(title.textContent).toBe('<b>Order</b>');
+    });
+
+    it('is left out when the server sends none', async () => {
+        await mount({}, { showTitle: true });
+        expect(
+            document.querySelector('form')!.firstElementChild?.tagName,
+        ).not.toMatch(/^H/);
+        expect(
+            document.querySelector('form')!.hasAttribute('aria-labelledby'),
+        ).toBe(false);
+    });
+});
+
+describe('several forms on one page', () => {
+    /** Each id once on the page, each reference (for, aria-*, href) pointing inside its own form. */
+    const expectOwnIds = () => {
+        const ids = [...document.querySelectorAll('[id]')].map(
+            (node) => node.id,
+        );
+        expect(ids.length).toBeGreaterThan(0);
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const form of document.querySelectorAll('form')) {
+            const linking = form.querySelectorAll(
+                '[for], [aria-labelledby], [aria-describedby], a[href^="#"]',
+            );
+            for (const node of [form, ...linking]) {
+                const refs = [
+                    node.getAttribute('for'),
+                    node.getAttribute('aria-labelledby'),
+                    node.getAttribute('aria-describedby'),
+                    node.getAttribute('href')?.slice(1),
+                ].flatMap((value) => value?.split(' ') ?? []);
+                for (const id of refs) {
+                    expect(
+                        form.querySelector(`[id="${id}"]`),
+                        id,
+                    ).not.toBeNull();
+                }
+            }
+        }
+    };
+    const definition = {
+        id: 'f1',
+        locale: 'en',
+        open: true,
+        title: 'Contact',
+        hcaptcha: { sitekey: 'k', script: 'https://js.hcaptcha.com/1/api.js' },
+        fields: [
+            {
+                key: 'email',
+                type: 'email',
+                label: 'E-mail',
+                required: true,
+                help: 'Work',
+            },
+            {
+                key: 'topic',
+                type: 'radio',
+                label: 'Topic',
+                required: false,
+                options: [{ value: 'a', label: 'A' }],
+            },
+        ],
+        steps: [
+            { key: 'who', title: 'You', fields: ['email'] },
+            { key: 'what', title: 'Request', fields: ['topic'] },
+        ],
+    };
+
+    it('never share an id, even after a refusal, and give theirs back when they leave', async () => {
+        (window as unknown as { hcaptcha: unknown }).hcaptcha = {
+            render: (container: HTMLElement) => {
+                container.innerHTML =
+                    '<textarea name="h-captcha-response">token</textarea>';
+                return 'w';
+            },
+            reset: () => undefined,
+        };
+        document.body.innerHTML =
+            '<div id="a"></div><div id="b"></div><div id="c"></div>';
+        const fetch = vi.fn<typeof globalThis.fetch>((_url, init) =>
+            init?.method === 'POST'
+                ? reply(422, {
+                      error: 'validation_failed',
+                      errors: {
+                          'answers.email': ['Taken'],
+                          'answers.topic': ['Pick one'],
+                      },
+                  })
+                : reply(200, definition),
+        );
+        const mount = (target: string) =>
+            mountForm(target, 'f1', { fetch, showTitle: true });
+        const first = await mount('#a');
+        const second = await mount('#b');
+        expect(second.element.querySelector('input[type="email"]')!.id).toBe(
+            'cf-2-email',
+        );
+
+        // The captcha message is in every form, the field errors and their summary come after a refusal
+        for (const { element } of [first, second]) {
+            element.querySelector<HTMLInputElement>(
+                'input[type="email"]',
+            )!.value = 'a@b.fr';
+            element.querySelector<HTMLButtonElement>('.cf-next')!.click();
+            element.dispatchEvent(new Event('submit'));
+        }
+        await vi.waitFor(() =>
+            expect(document.querySelectorAll('.cf-field-error')).toHaveLength(
+                4,
+            ),
+        );
+        expect(document.querySelectorAll('.cf-error-summary a')).toHaveLength(
+            4,
+        );
+        expectOwnIds();
+
+        // The first form leaves the page (destroy or not): the next one takes cf- again
+        first.destroy();
+        expect(
+            (await mount('#a')).element.querySelector('input[type="email"]')!
+                .id,
+        ).toBe('cf-email');
+        document.querySelector('#b')!.replaceChildren();
+        expect(
+            (await mount('#c')).element.querySelector('input[type="email"]')!
+                .id,
+        ).toBe('cf-2-email');
+        expectOwnIds();
+    });
+
+    it('never share an id when the SDK is loaded twice by mistake (CDN and bundle)', async () => {
+        document.body.innerHTML = '<div id="a"></div><div id="b"></div>';
+        vi.resetModules();
+        const copy = await import('./index');
+        expect(copy.mountForm).not.toBe(mountForm);
+        const fetch = vi
+            .fn<typeof globalThis.fetch>()
+            .mockImplementation(() =>
+                reply(200, { ...definition, hcaptcha: null }),
+            );
+
+        await mountForm('#a', 'f1', { fetch });
+        const second = await copy.mountForm('#b', 'f1', { fetch });
+        expect(second.element.querySelector('input[type="email"]')!.id).toBe(
+            'cf-2-email',
+        );
+        expectOwnIds();
+    });
+});
+
 describe('mountForm options', () => {
     it('lets the site add data, wrap a field and handle the result', async () => {
         document.body.innerHTML = '<div id="slot"></div>';

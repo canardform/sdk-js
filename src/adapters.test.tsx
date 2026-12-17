@@ -1,10 +1,10 @@
 // @vitest-environment happy-dom
 import { act, createElement } from 'react';
-import { createRoot } from 'react-dom/client';
+import { createRoot as reactRoot } from 'react-dom/client';
 import { renderToString } from 'react-dom/server';
-import { createApp, createSSRApp, h, nextTick } from 'vue';
+import { createApp as vueApp, createSSRApp, h, nextTick } from 'vue';
 import { renderToString as renderVue } from 'vue/server-renderer';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFormController } from './controller';
 import { CanardForm, FieldInput, useCanardForm as useReactForm } from './react';
 import {
@@ -15,6 +15,20 @@ import {
 (
     globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }
 ).IS_REACT_ACT_ENVIRONMENT = true;
+
+// Unmounted after each test, like a page would: each form gives back its ids (cf-, cf-2-…)
+const mounted: Array<() => void> = [];
+afterEach(() => mounted.splice(0).forEach((unmount) => unmount()));
+const createRoot = (container: Element) => {
+    const root = reactRoot(container);
+    mounted.push(() => act(() => root.unmount()));
+    return root;
+};
+const createApp: typeof vueApp = (...args) => {
+    const app = vueApp(...args);
+    mounted.push(() => app.unmount());
+    return app;
+};
 
 const definition = {
     id: 'f1',
@@ -456,6 +470,43 @@ describe('CanardForm components', () => {
     });
 });
 
+describe('form title in the components', () => {
+    const titled = { ...definition, title: 'Demande de devis' };
+
+    it('React: shows the title when showTitle is set', () => {
+        const html = (props: object) =>
+            renderToString(
+                createElement(CanardForm, {
+                    formId: 'f1',
+                    definition: titled,
+                    ...props,
+                }),
+            );
+        expect(html({})).not.toContain('Demande de devis');
+        expect(html({ showTitle: true, titleTag: 'h3' })).toContain(
+            '<form class="cf-form" lang="fr" aria-labelledby="cf-form-title"><h3 id="cf-form-title" class="cf-title">Demande de devis</h3>',
+        );
+    });
+
+    it('Vue: shows the title when showTitle is set', async () => {
+        const html = (props: object) =>
+            renderVue(
+                createSSRApp({
+                    render: () =>
+                        h(VueCanardForm, {
+                            formId: 'f1',
+                            definition: titled,
+                            ...props,
+                        } as never),
+                }),
+            );
+        expect(await html({})).not.toContain('Demande de devis');
+        expect(await html({ showTitle: true, titleTag: 'h3' })).toContain(
+            'aria-labelledby="cf-form-title"><h3 id="cf-form-title" class="cf-title">Demande de devis</h3>',
+        );
+    });
+});
+
 describe('accessibility of the components', () => {
     const fields = {
         id: 'f1',
@@ -723,4 +774,218 @@ describe('closed or unavailable form', () => {
             ),
         );
     });
+});
+
+describe('several components on one page', () => {
+    /** Each id once on the page, each reference (for, aria-*, href) pointing inside its own form. */
+    const expectOwnIds = () => {
+        const ids = [...document.querySelectorAll('[id]')].map(
+            (node) => node.id,
+        );
+        expect(new Set(ids).size).toBe(ids.length);
+        for (const form of document.querySelectorAll('form')) {
+            const linking = form.querySelectorAll(
+                '[for], [aria-labelledby], [aria-describedby], a[href^="#"]',
+            );
+            for (const node of [form, ...linking]) {
+                const refs = [
+                    node.getAttribute('for'),
+                    node.getAttribute('aria-labelledby'),
+                    node.getAttribute('aria-describedby'),
+                    node.getAttribute('href')?.slice(1),
+                ].flatMap((value) => value?.split(' ') ?? []);
+                for (const id of refs) {
+                    expect(
+                        form.querySelector(`[id="${id}"]`),
+                        id,
+                    ).not.toBeNull();
+                }
+            }
+        }
+    };
+    const page = {
+        id: 'f1',
+        locale: 'en',
+        open: true,
+        title: 'Contact',
+        hcaptcha: { sitekey: 'k', script: 'https://js.hcaptcha.com/1/api.js' },
+        fields: [
+            {
+                key: 'email',
+                type: 'email',
+                label: 'E-mail',
+                required: true,
+                help: 'Work',
+            },
+            { key: 'note', type: 'text', label: 'Note', required: false },
+            {
+                key: 'topic',
+                type: 'radio',
+                label: 'Topic',
+                required: false,
+                options: [{ value: 'a', label: 'A' }],
+            },
+        ],
+        steps: [
+            { key: 'who', title: 'You', fields: ['email', 'note'] },
+            { key: 'what', title: 'Request', fields: ['topic'] },
+        ],
+    };
+    // A field rendered by the site: its control and its own message, with the ids of its form
+    const own = (id: string, control: unknown, error?: string) => [
+        control,
+        error ? h('p', { id: `${id}-error` }, error) : null,
+    ];
+    const mounts = {
+        React: async (root: HTMLElement, fetch: typeof globalThis.fetch) => {
+            await act(async () =>
+                createRoot(root).render(
+                    createElement(CanardForm, {
+                        formId: 'f1',
+                        definition: page,
+                        fetch,
+                        showTitle: true,
+                        renderField: ({ field, error, children, id }) =>
+                            field.key === 'note'
+                                ? createElement(
+                                      'div',
+                                      null,
+                                      createElement(FieldInput, {
+                                          field,
+                                          error,
+                                      }),
+                                      error
+                                          ? createElement(
+                                                'p',
+                                                { id: `${id}-error` },
+                                                error,
+                                            )
+                                          : null,
+                                  )
+                                : children,
+                    }),
+                ),
+            );
+            return (run: () => void) => act(async () => run());
+        },
+        Vue: async (root: HTMLElement, fetch: typeof globalThis.fetch) => {
+            createApp({
+                render: () =>
+                    h(
+                        VueCanardForm,
+                        {
+                            formId: 'f1',
+                            definition: page,
+                            fetch,
+                            showTitle: true,
+                        } as never,
+                        {
+                            field: (slot: {
+                                field: { key: string };
+                                error?: string;
+                                input: () => unknown;
+                                id: string;
+                            }) =>
+                                slot.field.key === 'note'
+                                    ? h(
+                                          'div',
+                                          own(
+                                              slot.id,
+                                              slot.input(),
+                                              slot.error,
+                                          ) as never,
+                                      )
+                                    : undefined,
+                        },
+                    ),
+            }).mount(root);
+            await nextTick();
+            return async (run: () => void) => {
+                run();
+                await nextTick();
+            };
+        },
+    };
+
+    it.each(Object.entries(mounts))(
+        '%s: never share an id, captcha and refusals included',
+        async (_name, mount) => {
+            (window as unknown as { hcaptcha: unknown }).hcaptcha = {
+                render: (container: HTMLElement) => {
+                    container.innerHTML =
+                        '<textarea name="h-captcha-response"></textarea>';
+                    return 'w';
+                },
+                reset: () => undefined,
+            };
+            document.body.innerHTML = '';
+            const fetch = vi.fn<typeof globalThis.fetch>(() =>
+                json(422, {
+                    error: 'validation_failed',
+                    errors: {
+                        'answers.email': ['Taken'],
+                        'answers.note': ['Too short'],
+                        'answers.topic': ['Pick one'],
+                    },
+                }),
+            );
+            const roots = [
+                document.createElement('div'),
+                document.createElement('div'),
+            ];
+            document.body.append(...roots);
+            const runs = [
+                await mount(roots[0], fetch),
+                await mount(roots[1], fetch),
+            ];
+            expect(roots[1].querySelector('input[type="email"]')!.id).toBe(
+                'cf-2-email',
+            );
+            expect(roots[1].querySelector('input[name="note"]')!.id).toBe(
+                'cf-2-note',
+            );
+
+            const forms = roots.map((root) => root.querySelector('form')!);
+            const each = async (step: (form: HTMLFormElement) => void) => {
+                for (const [index, form] of forms.entries()) {
+                    await runs[index](() => step(form));
+                }
+            };
+            const submit = (form: HTMLFormElement) =>
+                form.dispatchEvent(
+                    new Event('submit', { bubbles: true, cancelable: true }),
+                );
+            await each((form) => {
+                form.querySelector<HTMLInputElement>(
+                    'input[type="email"]',
+                )!.value = 'a@b.fr';
+                form.querySelector<HTMLButtonElement>('.cf-next')!.click();
+            });
+            await vi.waitFor(() =>
+                expect(
+                    document.querySelectorAll('.cf-captcha textarea'),
+                ).toHaveLength(2),
+            );
+            // No token: the captcha message in each form
+            await each(submit);
+            expect(
+                document.querySelectorAll('[id$="captcha-error"]'),
+            ).toHaveLength(2);
+            expectOwnIds();
+            // With it: the server's refusal per field
+            await each((form) => {
+                form.querySelector('textarea')!.value = 'token';
+                submit(form);
+            });
+            await vi.waitFor(() =>
+                expect(
+                    document.querySelectorAll('.cf-error-summary a'),
+                ).toHaveLength(6),
+            );
+            expect(
+                document.querySelectorAll('[id$="note-error"]'),
+            ).toHaveLength(2);
+            expectOwnIds();
+        },
+    );
 });
