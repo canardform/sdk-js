@@ -6,6 +6,8 @@ All notable changes to this project are documented here. The format follows
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-17
+
 ### Added
 
 - `title` in `PublicForm`: the title meant for visitors, in the form's language (missing from older servers).
@@ -116,7 +118,8 @@ First public pre-release.
   server shows a fallback (`cf-unavailable`, `messages.unavailable`, Vue `#unavailable` slot) instead of
   an empty spot or an endless loading state.
 
-[Unreleased]: https://github.com/canardform/sdk-js/compare/v1.0.0...HEAD
+[Unreleased]: https://github.com/canardform/sdk-js/compare/v1.1.0...HEAD
+[1.1.0]: https://github.com/canardform/sdk-js/compare/v1.0.0...v1.1.0
 [1.0.0]: https://github.com/canardform/sdk-js/compare/v1.0.0-alpha.6...v1.0.0
 [1.0.0-alpha.6]: https://github.com/canardform/sdk-js/compare/v1.0.0-alpha.5...v1.0.0-alpha.6
 [1.0.0-alpha.5]: https://github.com/canardform/sdk-js/compare/v1.0.0-alpha.4...v1.0.0-alpha.5
